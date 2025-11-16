@@ -1,0 +1,288 @@
+import React, { useEffect, useState } from 'react';
+import {
+  SafeAreaView,
+  View,
+  Text,
+  TextInput,
+  StyleSheet,
+  TouchableOpacity,
+  Alert,
+  FlatList,
+  ScrollView,
+  Dimensions
+} from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { NavigationContainer } from '@react-navigation/native';
+import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import { LineChart } from 'react-native-chart-kit';
+
+const Stack = createNativeStackNavigator();
+const screenWidth = Dimensions.get('window').width;
+
+// ---------- UTILIDADES ----------
+const saveUser = async (user) => await AsyncStorage.setItem('user', JSON.stringify(user));
+const loadUser = async () => { const u = await AsyncStorage.getItem('user'); return u ? JSON.parse(u) : null; };
+const saveHistory = async (arr) => await AsyncStorage.setItem('history', JSON.stringify(arr));
+const loadHistory = async () => { const h = await AsyncStorage.getItem('history'); return h ? JSON.parse(h) : []; };
+const saveChat = async (arr) => await AsyncStorage.setItem('chatHistory', JSON.stringify(arr));
+const loadChat = async () => { const h = await AsyncStorage.getItem('chatHistory'); return h ? JSON.parse(h) : []; };
+
+// ---------- MÉTRICAS ----------
+const generateMockReading = () => {
+  const hr = Math.round(60 + Math.random() * 60);
+  const spo2 = Math.round(92 + Math.random() * 7);
+  const systolic = Math.round(100 + Math.random() * 60);
+  const diastolic = Math.round(60 + Math.random() * 30);
+  return {
+    heartRate: hr,
+    spo2,
+    systolic,
+    diastolic,
+    bloodPressure: `${systolic}/${diastolic}`,
+    timestamp: new Date().toLocaleTimeString()
+  };
+};
+
+// ------------------- LOGIN -------------------
+function LoginScreen({ navigation }) {
+  const [loginName, setLoginName] = useState("");
+  const onLogin = async () => {
+    if (!loginName.trim()) { Alert.alert("Error", "Ingrese su nombre"); return; }
+    const user = await loadUser();
+    if (!user) { Alert.alert("Error", "No hay usuario registrado."); return; }
+    if (user.name !== loginName.trim()) { Alert.alert("Error", "Nombre incorrecto."); return; }
+    navigation.replace("Home");
+  };
+  return (
+    <SafeAreaView style={styles.container}>
+      <Text style={styles.title}>Inicio de Sesión</Text>
+      <TextInput style={styles.input} placeholder="Nombre registrado" value={loginName} onChangeText={setLoginName} />
+      <TouchableOpacity style={styles.btn} onPress={onLogin}><Text style={styles.btnTxt}>Entrar</Text></TouchableOpacity>
+      <TouchableOpacity onPress={() => navigation.navigate("Register")}><Text style={styles.link}>Crear cuenta nueva</Text></TouchableOpacity>
+    </SafeAreaView>
+  );
+}
+
+// ------------------- REGISTRO -------------------
+function RegisterScreen({ navigation }) {
+  const [name, setName] = useState("");
+  const [age, setAge] = useState("");
+  const [gender, setGender] = useState("");
+  const [weight, setWeight] = useState("");
+  const [height, setHeight] = useState("");
+  const register = async () => {
+    if (!name || !age || !gender || !weight || !height) { Alert.alert("Error", "Todos los campos son obligatorios"); return; }
+    const user = { name, age, gender, weight, height };
+    await saveUser(user);
+    Alert.alert("Éxito", "Registro completado");
+    navigation.replace("Login");
+  };
+  return (
+    <SafeAreaView style={styles.container}>
+      <ScrollView>
+        <Text style={styles.title}>Registro</Text>
+        <TextInput style={styles.input} placeholder="Nombre" value={name} onChangeText={setName} />
+        <TextInput style={styles.input} placeholder="Edad" keyboardType="numeric" value={age} onChangeText={setAge} />
+        <TextInput style={styles.input} placeholder="Género" value={gender} onChangeText={setGender} />
+        <TextInput style={styles.input} placeholder="Peso (kg)" keyboardType="numeric" value={weight} onChangeText={setWeight} />
+        <TextInput style={styles.input} placeholder="Estatura (cm)" keyboardType="numeric" value={height} onChangeText={setHeight} />
+        <TouchableOpacity style={styles.btn} onPress={register}><Text style={styles.btnTxt}>Registrar</Text></TouchableOpacity>
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+// ------------------- HOME -------------------
+function HomeScreen({ navigation }) {
+  const [user, setUser] = useState(null);
+  const [metrics, setMetrics] = useState(null);
+  const [history, setHistory] = useState([]);
+  const [chartData, setChartData] = useState({ labels: [], datasets: [{ data: [] }] });
+  const [weight, setWeight] = useState("");
+  const [height, setHeight] = useState("");
+
+  useEffect(() => {
+    const init = async () => {
+      const u = await loadUser();
+      setUser(u);
+      setWeight(u?.weight || "");
+      setHeight(u?.height || "");
+      setHistory([]);
+      setMetrics(null);
+      setChartData({ labels: [], datasets: [{ data: [] }] });
+    };
+    init();
+  }, []);
+
+  const recalcularMetricas = async () => {
+    const reading = generateMockReading();
+    let imc = null, cal = null;
+    if (weight && height) {
+      imc = (parseFloat(weight)/((parseFloat(height)/100)**2)).toFixed(2);
+      cal = parseFloat(weight)*30;
+    }
+    const readingWithMetrics = { ...reading, imc, calories: cal };
+    setMetrics(readingWithMetrics);
+
+    const newHistory = [readingWithMetrics, ...history];
+    setHistory(newHistory);
+    await saveHistory(newHistory);
+
+    setChartData({
+      labels: newHistory.slice(0,6).map(h => h.timestamp).reverse(),
+      datasets: [{ data: newHistory.slice(0,6).map(h => h.heartRate).reverse() }]
+    });
+
+    if (imc) Alert.alert("IMC", `Su IMC es: ${imc}`);
+    if (cal) Alert.alert("Calorías estimadas", `${cal} kcal`);
+  };
+
+  return (
+    <SafeAreaView style={styles.container}>
+      <ScrollView>
+        {user && <Text style={styles.title}>Bienvenido, {user.name}</Text>}
+        <Text style={styles.subtitle}>Métricas actuales</Text>
+        {metrics && (
+          <View style={styles.card}>
+            <Text style={styles.metric}>FC: {metrics.heartRate} bpm</Text>
+            <Text style={styles.metric}>SpO₂: {metrics.spo2} %</Text>
+            <Text style={styles.metric}>PA: {metrics.bloodPressure} mmHg</Text>
+            {metrics.imc && <Text style={styles.metric}>IMC: {metrics.imc}</Text>}
+            {metrics.calories && <Text style={styles.metric}>Calorías: {metrics.calories} kcal</Text>}
+            <Text style={styles.metric}>Hora: {metrics.timestamp}</Text>
+          </View>
+        )}
+        <TouchableOpacity style={styles.btn} onPress={recalcularMetricas}><Text style={styles.btnTxt}>Recalcular</Text></TouchableOpacity>
+
+        <Text style={styles.subtitle}>Progreso FC (últimos 6 registros)</Text>
+        <LineChart
+          data={chartData}
+          width={screenWidth-40}
+          height={220}
+          chartConfig={{
+            backgroundColor:'#fff',
+            backgroundGradientFrom:'#fff',
+            backgroundGradientTo:'#fff',
+            color:(opacity=1)=>`rgba(0,122,255,${opacity})`,
+            labelColor:(opacity=1)=>`rgba(0,0,0,${opacity})`
+          }}
+          bezier
+          style={{marginBottom:20,borderRadius:16}}
+        />
+
+        <TextInput style={styles.input} placeholder="Peso (kg)" value={weight} onChangeText={setWeight} keyboardType="numeric"/>
+        <TextInput style={styles.input} placeholder="Estatura (cm)" value={height} onChangeText={setHeight} keyboardType="numeric"/>
+
+        <TouchableOpacity style={styles.btnSec} onPress={() => navigation.navigate("History")}><Text style={styles.btnSecTxt}>Ver historial</Text></TouchableOpacity>
+        <TouchableOpacity style={styles.btnSec} onPress={() => navigation.navigate("Chat")}><Text style={styles.btnSecTxt}>Chat con médico</Text></TouchableOpacity>
+        <TouchableOpacity style={styles.linkBox} onPress={() => navigation.replace("Login")}><Text style={styles.link}>Cerrar sesión</Text></TouchableOpacity>
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+// ------------------- HISTORIAL -------------------
+function HistoryScreen({ navigation }) {
+  const [list, setList] = useState([]);
+
+  const loadHist = async () => {
+    const h = await loadHistory();
+    setList(h);
+  };
+
+  useEffect(() => {
+    loadHist();
+    const unsubscribe = navigation.addListener('focus', loadHist);
+    return unsubscribe;
+  }, [navigation]);
+
+  return (
+    <SafeAreaView style={styles.container}>
+      <Text style={styles.title}>Historial de Métricas</Text>
+      <FlatList
+        data={list}
+        keyExtractor={(item,index)=>index.toString()}
+        renderItem={({item})=>(
+          <View style={styles.histItem}>
+            <Text>FC: {item.heartRate} bpm</Text>
+            <Text>SpO₂: {item.spo2} %</Text>
+            <Text>PA: {item.bloodPressure}</Text>
+            {item.imc && <Text>IMC: {item.imc}</Text>}
+            {item.calories && <Text>Calorías: {item.calories} kcal</Text>}
+            <Text>Hora: {item.timestamp}</Text>
+          </View>
+        )}
+      />
+    </SafeAreaView>
+  );
+}
+
+// ------------------- CHAT -------------------
+function ChatScreen() {
+  const [messages, setMessages] = useState([]);
+  const [input, setInput] = useState("");
+
+  useEffect(() => {
+    const load = async () => { const h = await loadChat(); setMessages(h); };
+    load();
+  }, []);
+
+  const sendMessage = async () => {
+    if (!input.trim()) return;
+    const newMsg = { text: input, timestamp: new Date().toLocaleTimeString(), from: 'user' };
+    const newList = [...messages, newMsg];
+    setMessages(newList);
+    await saveChat(newList);
+    setInput('');
+  };
+
+  return (
+    <SafeAreaView style={styles.container}>
+      <Text style={styles.title}>Chat con médico</Text>
+      <FlatList
+        style={{flex:1}}
+        data={messages}
+        keyExtractor={(item,index)=>index.toString()}
+        renderItem={({item})=>(
+          <Text style={{padding:8,backgroundColor:item.from==='user'?'#2196F3':'#eee',color:item.from==='user'?'#fff':'#000',borderRadius:8,marginBottom:5}}>
+            {item.text} ({item.timestamp})
+          </Text>
+        )}
+      />
+      <TextInput style={styles.input} placeholder="Escribe tu mensaje..." value={input} onChangeText={setInput}/>
+      <TouchableOpacity style={styles.btn} onPress={sendMessage}><Text style={styles.btnTxt}>Enviar</Text></TouchableOpacity>
+    </SafeAreaView>
+  );
+}
+
+// ------------------- NAVEGACIÓN -------------------
+export default function App() {
+  return (
+    <NavigationContainer>
+      <Stack.Navigator initialRouteName="Login">
+        <Stack.Screen name="Login" component={LoginScreen} />
+        <Stack.Screen name="Register" component={RegisterScreen} />
+        <Stack.Screen name="Home" component={HomeScreen} />
+        <Stack.Screen name="History" component={HistoryScreen} />
+        <Stack.Screen name="Chat" component={ChatScreen} />
+      </Stack.Navigator>
+    </NavigationContainer>
+  );
+}
+
+// ------------------- ESTILOS -------------------
+const styles = StyleSheet.create({
+  container:{flex:1,padding:20,backgroundColor:"#fff"},
+  title:{fontSize:26,fontWeight:"bold",marginBottom:20},
+  subtitle:{fontSize:20,marginBottom:10},
+  input:{borderWidth:1,borderColor:"#999",padding:12,marginBottom:15,borderRadius:8},
+  btn:{backgroundColor:"#2196F3",padding:15,borderRadius:10,marginTop:10},
+  btnTxt:{color:"#fff",textAlign:"center",fontSize:16},
+  btnSec:{backgroundColor:"#eee",padding:15,borderRadius:10,marginTop:10},
+  btnSecTxt:{textAlign:"center",fontSize:16},
+  metric:{fontSize:18,marginVertical:4},
+  card:{backgroundColor:"#f4f4f4",padding:15,borderRadius:10,marginBottom:20},
+  link:{color:"#007bff",marginTop:15,textAlign:"center",fontSize:16},
+  linkBox:{marginTop:20},
+  histItem:{backgroundColor:"#f8f8f8",padding:15,marginBottom:10,borderRadius:10}
+});
